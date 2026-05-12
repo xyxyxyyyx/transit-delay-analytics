@@ -1,35 +1,114 @@
 import streamlit as st
+import sqlite3
 from datetime import datetime
 
 st.title("🚌 Bus Tracker Mini App")
 
-# ---INPUT SECTION---
-scheduled_time = st.text_input("Scheduled Time (HH:MM)", "10:00")
-actual_time = st.text_input("Actual Time(HH:MM)", "10:03")
+# ---DBS SETUP---
+conn = sqlite3.connect("bus.db", check_same_thread = False)
+cursor = conn.cursor()
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS bus_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        scheduled_time DATETIME,
+        actual_time DATETIME,
+        delay_minutes REAL
+)
+""")
+conn.commit()
+
+# ---NORMALIZE DT---
+def normalize_datetime(date, time_str):
+    """
+    Converts:
+    - "10:00" -> "10:00:00"
+    - then combines with date -> datetime object
+    """
+
+    # auto-fix HH:MM -> HH:MM:SS
+    if len(time_str) == 5:
+        time_str += ":00"
+
+    return datetime.strptime(f"{date} {time_str}", "%Y-%m-%d %H:%M:%S")
 
 # ---FUNCTION TO CALCULATE DELAY---
-def calculate_delay(scheduled, actual):
-    fmt = "%H:%M"
+def calculate_delay(scheduled_dt, actual_dt):
+    return (actual_dt - scheduled_dt).total_seconds() / 60
 
-    scheduled_dt = datetime.strptime(scheduled, fmt)
-    actual_dt = datetime.strptime(actual, fmt)
+# ---INSERT DATA---
+def insert_data(scheduled_dt, actual_dt, delay):
+    cursor.execute("""
+        INSERT INTO bus_logs (scheduled_time, actual_time, delay_minutes)
+        VALUES (?, ?, ?)
+    """, (scheduled_dt, actual_dt, delay))
+    conn.commit()
 
-    delay = (actual_dt - scheduled_dt).total_seconds() / 60
-    return delay
+# ---FETCH ALL---
+def get_data():
+    cursor.execute("SELECT * FROM bus_logs ORDER BY id DESC")
+    return cursor.fetchall()
+
+# ---ANALYTICS FUNCTION---
+def get_avg_delay(hour):
+    cursor.execute("""
+        SELECT AVG(delay_minutes)
+        FROM bus_logs
+        WHERE strftime ('%H', scheduled_time) = ?
+    """, (hour, ))
+    result = cursor.fetchone()[0]
+    return result if result else 0
+
+def get_delay_percentage(hour):
+    cursor.execute("""
+        SELECT 
+        COUNT(CASE WHEN delay_minutes > 0 THEN 1 END) * 100 / COUNT(*)
+        FROM bus_logs
+        WHERE strftime ('%H', scheduled_time) = ?
+    """, (hour, ))
+    result = cursor.fetchone()[0]
+    return result if result else 0
+
+    
+# ---UI---
+date = st.date_input("Date")
+scheduled_time = st.text_input("Scheduled Time (HH:MM or HH:MM:SS)", "10:00")
+actual_time = st.text_input("Actual Time (HH:MM or HH:MM:SS)", "10:03")
 
 # ---BUTTON---
-if st.button("Calculate Delay"):
+if st.button("Save record"):
     try:
-        delay = calculate_delay(scheduled_time, actual_time)
+        scheduled_dt = normalize_datetime(date, scheduled_time)
+        actual_dt = normalize_datetime(date, actual_time)
 
-        st.success(f"Delay: {delay:.1f} minutes")
+        delay = calculate_delay(scheduled_dt, actual_dt)
 
-        if delay > 0:
-            st.write("Bus was late")
-        elif delay <0:
-            st.write("Bus was early")
-        else:
-            st.write("On time")
+        insert_data(scheduled_dt, actual_dt, delay)
+
+        st.success(f"Saved! Delay = {delay:.1f} minutes")
 
     except Exception as e:
-        st.error("Invalid time format, use HH:MM (eg. 10:05)")
+        st.error("Invalid input format, use HH:MM or HH:MM:SS")
+
+# ---NEW DASHBOARD---
+st.subheader("📊 Delay Analytics")
+
+hours = ['10', '13', '16', '19', '23']
+
+for h in hours:
+    avg_delay = get_avg_delay(h)
+    delay_pct = get_delay_percentage(h)
+
+    st.write(f"""
+    ⏰ **{h}:00**
+    - Avg Delay: {avg_delay:.2f} min
+    - Delay Rate: {delay_pct:.1f}%
+    """)
+
+# ---HISTORY---
+st.subheader("📊 History")
+
+data = get_data()
+
+for row in data:
+    st.write(row)
