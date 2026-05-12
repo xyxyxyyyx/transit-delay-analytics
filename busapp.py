@@ -46,7 +46,7 @@ def insert_data(scheduled_dt, actual_dt, delay):
 
 # ---FETCH ALL---
 def get_data():
-    cursor.execute("SELECT * FROM bus_logs ORDER BY id DESC")
+    cursor.execute("SELECT scheduled_time, actual_time, delay_minutes FROM bus_logs ORDER BY id DESC LIMIT 5")
     return cursor.fetchall()
 
 # ---ANALYTICS FUNCTION---
@@ -57,38 +57,40 @@ def get_avg_delay(hour):
         WHERE strftime ('%H', scheduled_time) = ?
     """, (hour, ))
     result = cursor.fetchone()[0]
-    return result if result else 0
+    return result if result is not None else 0
 
 def get_delay_percentage(hour):
     cursor.execute("""
         SELECT 
-        COUNT(CASE WHEN delay_minutes > 0 THEN 1 END) * 100 / COUNT(*)
+        100.0 * COUNT(CASE WHEN delay_minutes > 0 THEN 1 END) / COUNT(*)
         FROM bus_logs
         WHERE strftime ('%H', scheduled_time) = ?
     """, (hour, ))
     result = cursor.fetchone()[0]
-    return result if result else 0
+    return result if result is not None else 0
 
     
-# ---UI---
-date = st.date_input("Date")
-scheduled_time = st.text_input("Scheduled Time (HH:MM or HH:MM:SS)", "10:00")
-actual_time = st.text_input("Actual Time (HH:MM or HH:MM:SS)", "10:03")
+# ---UI(NEW INPUT SECTION)---
+# INPUT DIALOG
+with st.expander("Add Bus Record"):
+    date = st.date_input("Date")
+    scheduled_time = st.text_input("Scheduled Time (HH:MM)", "10:00")
+    actual_time = st.text_input("Actual Time (HH:MM)", "10:03")
 
-# ---BUTTON---
-if st.button("Save record"):
-    try:
-        scheduled_dt = normalize_datetime(date, scheduled_time)
-        actual_dt = normalize_datetime(date, actual_time)
+    if st.button("Save"):
+        try: 
+            scheduled_dt = normalize_datetime(date, scheduled_time)
+            actual_dt = normalize_datetime(date, actual_time)
 
-        delay = calculate_delay(scheduled_dt, actual_dt)
+            delay = calculate_delay(scheduled_dt, actual_dt)
 
-        insert_data(scheduled_dt, actual_dt, delay)
+            insert_data(scheduled_dt, actual_dt, delay)
 
-        st.success(f"Saved! Delay = {delay:.1f} minutes")
+            st.success(f"Saved! Delay = {round(delay)} min")
+            st.rerun()
+        except Exception:
+            st.error("Invalid input format, use HH:MM or HH:MM:SS")
 
-    except Exception as e:
-        st.error("Invalid input format, use HH:MM or HH:MM:SS")
 
 # ---NEW DASHBOARD---
 st.subheader("📊 Delay Analytics")
@@ -101,7 +103,7 @@ for h in hours:
 
     st.write(f"""
     ⏰ **{h}:00**
-    - Avg Delay: {avg_delay:.2f} min
+    - Avg Delay: ~ {round(avg_delay)} min
     - Delay Rate: {delay_pct:.1f}%
     """)
 
